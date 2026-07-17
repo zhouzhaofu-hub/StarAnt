@@ -71,7 +71,7 @@ export default function ExecutionCenter({
       {
         label: '环境激光测距传感器 (LIDAR) 自检',
         passed: true,
-        desc: '星动 3D 激光雷达在线，障碍感知功能正常'
+        desc: '星蚁 3D 激光雷达在线，障碍感知功能正常'
       }
     ];
 
@@ -121,7 +121,7 @@ export default function ExecutionCenter({
  
         {/* 核心状态机大背板 */}
         <div className={`p-4 rounded-xl border text-center ${statusTheme.bg} ${statusTheme.border} ${statusTheme.glow} transition-all duration-300 flex flex-col gap-2`}>
-          <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">星动机器人本体状态</span>
+          <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">蚂蚁机器人本体状态</span>
           <div className="flex items-center justify-center gap-2 py-2">
             <span className="relative flex h-3 w-3">
               {telemetry.status === RobotStatus.MOVING && (
@@ -408,7 +408,7 @@ export default function ExecutionCenter({
               <div className="border-b border-slate-700 pb-3 flex items-center gap-2">
                 <ShieldAlert className="w-5 h-5 text-amber-500" />
                 <div>
-                  <h3 className="text-sm font-bold text-slate-200">FE-01 星动底座导航前置校验机制</h3>
+                  <h3 className="text-sm font-bold text-slate-200">FE-01 星蚁底座导航前置校验机制</h3>
                   <p className="text-[10px] text-slate-400">保障工业及访客物理安全，自动对硬件进行预加载排查</p>
                 </div>
               </div>

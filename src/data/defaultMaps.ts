@@ -8,7 +8,7 @@ import { RobotMap, NavigationTask, ShortcutCommand } from '../types';
 export const DEFAULT_MAPS: RobotMap[] = [
   {
     id: 'map-stellar-gallery',
-    name: '星动智能未来展厅 (默认地图)',
+    name: '星蚁智能未来展厅 (默认地图)',
     isActive: true,
     width: 900,
     height: 550,
@@ -21,7 +21,7 @@ export const DEFAULT_MAPS: RobotMap[] = [
         y: 280,
         yaw: 0,
         isStandbyPoint: true,
-        speechBefore: '正在启动星动导览系统，初始化传感器定位中...',
+        speechBefore: '正在启动星蚁导览系统，初始化传感器定位中...',
         actionBefore: '点亮环形LED绿灯',
         speechDuring: '正在前往起始待机位',
         speechAfter: '定位初始化成功，电源已接入。机器人处于待命状态。',
@@ -52,7 +52,7 @@ export const DEFAULT_MAPS: RobotMap[] = [
         speechBefore: '接下来，我们将去往展厅最核心的技术地带：量子芯片展台。',
         actionBefore: '指向右前方',
         speechDuring: '正在穿过主展区，环境良好，速度设定为0.8米每秒。',
-        speechAfter: '这里展示的是星动第三代100量子比特超导处理器。它能在特定算法下提供数万倍于传统超级计算机的浮点算力。',
+        speechAfter: '这里展示的是星蚁第三代100量子比特超导处理器。它能在特定算法下提供数万倍于传统超级计算机的浮点算力。',
         actionAfter: '投射辅助光束',
         delayAfter: 6
       },
@@ -65,7 +65,7 @@ export const DEFAULT_MAPS: RobotMap[] = [
         isStandbyPoint: false,
         speechBefore: '走了这么久，我们去机器人咖啡吧歇歇脚，品尝一杯全自动调制的拿铁吧。',
         actionBefore: '手臂做邀请手势',
-        speechDuring: '星动咖啡吧支持32种精选拉花，由双臂机器人协同调制，两分钟即可出杯。',
+        speechDuring: '蚂蚁咖啡吧支持32种精选拉花，由双臂机器人协同调制，两分钟即可出杯。',
         speechAfter: '智能咖啡吧到了。欢迎大家使用手机扫码，自主挑选喜爱的咖啡口味，稍事休息。',
         actionAfter: '播放轻音乐',
         delayAfter: 10
@@ -80,7 +80,7 @@ export const DEFAULT_MAPS: RobotMap[] = [
         speechBefore: '最后一站，我们将共同探索未来智慧出行的最新成果。',
         actionBefore: '前进灯带变更为蓝色',
         speechDuring: '正在穿越未来走廊。',
-        speechAfter: '这就是星动智能网联概念底盘，支持四轮轮毂电机独立转向，能在狭窄室内完成零公里的坦克掉头。',
+        speechAfter: '这就是星蚁智能网联概念底盘，支持四轮轮毂电机独立转向，能在狭窄室内完成零公里的坦克掉头。',
         actionAfter: '原地顺时针旋转90度演示',
         delayAfter: 7
       }
@@ -203,7 +203,7 @@ export const DEFAULT_TASKS: NavigationTask[] = [
     name: 'C-咖啡吧快捷招揽任务',
     poiSequence: ['poi-standby', 'poi-cafe', 'poi-standby'],
     repeatCount: 0, // 无限循环
-    speechOnMove: '星动拉花咖啡，温暖您的探索旅程！'
+    speechOnMove: '蚂蚁拉花咖啡，温暖您的探索旅程！'
   }
 ];
 

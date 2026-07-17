@@ -587,12 +587,12 @@ export default function App() {
           </div>
           <div>
             <h1 className="text-sm font-black tracking-wider text-slate-100 uppercase flex items-center gap-1.5">
-              星动导览系统
+              星蚁导览系统
               <span className="text-[9px] bg-blue-500/10 text-blue-400 border border-blue-500/20 font-bold px-2 py-0.5 rounded-full">
                 v1.0
               </span>
             </h1>
-            <p className="text-[10px] text-slate-400 font-medium font-sans">Stellar Navigation Engine • 室内高精 SLAM 地图建模与硬件监控台</p>
+            <p className="text-[10px] text-slate-400 font-medium font-sans">Ant Navigation Engine • 室内高精 SLAM 地图建模与硬件监控台</p>
           </div>
         </div>
 
@@ -784,7 +784,7 @@ export default function App() {
 
       {/* ==================================== 全屏底线：硬件层桥接预留声明 ==================================== */}
       <footer className="mt-auto bg-slate-950 border-t border-slate-850 px-6 py-4 text-center text-[10px] text-slate-500 font-mono flex flex-wrap gap-4 justify-between items-center">
-        <span>© 2026 星动机器人实验室 Stellar Navigation Lab. 保留所有版权。</span>
+        <span>© 2026 蚂蚁机器人实验室 Ant Navigation Lab. 保留所有版权。</span>
         <div className="flex gap-4">
           <span className="flex items-center gap-1">
             <span className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse"></span>
