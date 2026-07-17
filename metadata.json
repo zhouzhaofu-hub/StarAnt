@@ -1,0 +1,6 @@
+{
+  "name": "星蚁导览自主导航系统",
+  "description": "可视化机器人自主导航、地图管理、任务编排与实时监控系统",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
