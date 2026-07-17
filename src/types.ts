@@ -23,6 +23,10 @@ export interface POI {
   speechAfter?: string;  // 到达后播报
   actionAfter?: string;  // 到达后动作
   delayAfter?: number;   // 到达后延时 (秒)
+  
+  // MVP 极简动作配置扩展
+  actionType?: 'audio' | 'wait'; // 'audio' or 'wait'
+  audioFile?: string;            // preset audio name
 }
 
 export interface ForbiddenZone {

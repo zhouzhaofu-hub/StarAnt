@@ -6,8 +6,8 @@
 import React, { useState, useEffect } from 'react';
 import { motion } from 'motion/react';
 import { Map, ClipboardList, Radio, Play, Shield, Terminal, Settings, RefreshCw, AlertTriangle, HelpCircle } from 'lucide-react';
-import { RobotMap, POI, ForbiddenZone, NavigationTask, ShortcutCommand, RobotStatus, RobotTelemetry, ROS2TopicLog } from './types';
-import { DEFAULT_MAPS, DEFAULT_TASKS, DEFAULT_COMMANDS } from './data/defaultMaps';
+import { RobotMap, POI, NavigationTask, RobotStatus, RobotTelemetry, ROS2TopicLog } from './types';
+import { DEFAULT_MAPS, DEFAULT_TASKS } from './data/defaultMaps';
 import { getDistance, findTopologyPath, validateNavigationTask } from './utils/mapUtils';
 
 import MapCanvas from './components/MapCanvas';
@@ -32,17 +32,12 @@ export default function App() {
     return saved ? JSON.parse(saved) : DEFAULT_TASKS;
   });
 
-  const [commands, setCommands] = useState<ShortcutCommand[]>(() => {
-    const saved = localStorage.getItem('stellar_commands');
-    return saved ? JSON.parse(saved) : DEFAULT_COMMANDS;
-  });
-
   // 获取当前正在启用的地图
   const activeMap = maps.find(m => m.id === activeMapId) || maps[0];
 
-  // 2. 交互状态
+  // 2. 交互状态 (Active Tabs & Edit Mode)
   const [activeTab, setActiveTab] = useState<'editor' | 'designer' | 'monitor'>('monitor');
-  const [editMode, setEditMode] = useState<'select' | 'add-poi' | 'draw-path' | 'forbidden' | 'obstacle'>('select');
+  const [editMode, setEditMode] = useState<'select' | 'draw-path' | 'obstacle'>('select');
   const [selectedPOIId, setSelectedPOIId] = useState<string | null>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<string>(() => {
     return DEFAULT_TASKS[0]?.id || '';
@@ -52,7 +47,7 @@ export default function App() {
 
   // 3. 机器人底层实时遥测状态 (Telemetry)
   const [telemetry, setTelemetry] = useState<RobotTelemetry>(() => {
-    const standbyPoi = activeMap.pois.find(p => p.isStandbyPoint) || activeMap.pois[0];
+    const standbyPoi = activeMap?.pois.find(p => p.isStandbyPoint) || activeMap?.pois[0];
     return {
       status: RobotStatus.STANDBY,
       x: standbyPoi?.x ?? 100,
@@ -95,7 +90,7 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem('stellar_active_map_id', activeMapId);
     // 切换地图时，自动重置机器人位置到新地图的待机点
-    const standby = activeMap.pois.find(p => p.isStandbyPoint) || activeMap.pois[0];
+    const standby = activeMap?.pois.find(p => p.isStandbyPoint) || activeMap?.pois[0];
     if (standby) {
       setTelemetry(prev => ({
         ...prev,
@@ -117,68 +112,7 @@ export default function App() {
     localStorage.setItem('stellar_tasks', JSON.stringify(tasks));
   }, [tasks]);
 
-  useEffect(() => {
-    localStorage.setItem('stellar_commands', JSON.stringify(commands));
-  }, [commands]);
-
-  // 6. 捕获全局快捷键 (FC-01 / FC-02)
-  useEffect(() => {
-    const handleGlobalKeyDown = (e: KeyboardEvent) => {
-      // 避免在输入框中触发快捷键
-      if (document.activeElement?.tagName === 'INPUT' || document.activeElement?.tagName === 'TEXTAREA') {
-        return;
-      }
-
-      const keys: string[] = [];
-      if (e.ctrlKey) keys.push('Ctrl');
-      if (e.shiftKey) keys.push('Shift');
-      if (e.altKey) keys.push('Alt');
-      
-      if (['Control', 'Shift', 'Alt', 'Meta'].indexOf(e.key) === -1) {
-        let mainKey = e.key.toUpperCase();
-        if (mainKey === ' ') mainKey = 'Space';
-        keys.push(mainKey);
-      }
-
-      if (keys.length > 0) {
-        const pressedCombo = keys.join('+');
-        // 匹配已注册的快捷指令
-        const matchedCmd = commands.find(c => c.keyCombo.toLowerCase() === pressedCombo.toLowerCase());
-        if (matchedCmd) {
-          e.preventDefault();
-          appendLog('/input', 'INFO', `📥 捕获物理组合热键 [${pressedCombo}]，准备唤醒任务队列...`);
-          
-          if (matchedCmd.taskIds.length === 0) {
-            appendLog('/input', 'WARN', `组合键 [${pressedCombo}] 下暂无关联的任务，请先添加配置！`);
-            return;
-          }
-
-          // 触发首个绑定的任务
-          const targetTaskId = matchedCmd.taskIds[0];
-          const taskObj = tasks.find(t => t.id === targetTaskId);
-          if (taskObj) {
-            setSelectedTaskId(targetTaskId);
-            setActiveTab('monitor');
-            
-            // 自动运行前置自检校验
-            const check = validateNavigationTask(taskObj, activeMap);
-            if (check.isValid && telemetry.isLocalized && !telemetry.emergencyStop) {
-              appendLog('/input', 'INFO', `自检校验通过，开始快捷执行: [${taskObj.name}]`);
-              triggerNavigation('start', targetTaskId);
-            } else {
-              appendLog('/input', 'ERROR', `前置自检失败！无法执行热键任务。错误: ${check.errors.join('; ')}`);
-              alert(`❌ 热键触发失败！请在“监控运行”界面查看前置校验条件。`);
-            }
-          }
-        }
-      }
-    };
-
-    window.addEventListener('keydown', handleGlobalKeyDown);
-    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
-  }, [commands, tasks, activeMap, telemetry]);
-
-  // 7. 激光雷达扫描 2D 粒子测距仿真 (100ms周期)
+  // 6. 激光雷达扫描 2D 粒子测距仿真 (150ms 周期，比 100ms 性能更友好)
   useEffect(() => {
     const scanInterval = setInterval(() => {
       // 模拟 12 根激光束
@@ -195,7 +129,6 @@ export default function App() {
 
         // 探测是否碰撞了自定义的物理障碍物
         for (const obs of obstacles) {
-          // 射线上采样 20 个点测距
           for (let step = 5; step < maxRange; step += 5) {
             const px = telemetry.x + step * Math.cos(rad);
             const py = telemetry.y + step * Math.sin(rad);
@@ -208,7 +141,6 @@ export default function App() {
         }
 
         // 探测是否碰撞了地图实体假墙结构
-        // 中间大柱子墙体
         const wallMinX = 200, wallMaxX = 280, wallMinY = 200, wallMaxY = 320;
         for (let step = 5; step < maxRange; step += 5) {
           const px = telemetry.x + step * Math.cos(rad);
@@ -221,14 +153,13 @@ export default function App() {
 
         scans.push({ angle: angleOffset, range });
 
-        // 碰撞安全阈值：若雷达前方正负45度范围内距离小于45像素 (约2米)，触发避障
+        // 碰撞安全阈值：若雷达前方正负45度范围内距离小于45像素，触发避障
         if (Math.abs(angleOffset) <= 45 && range < 45) {
           obstacleDetected = true;
         }
       }
 
       setTelemetry(prev => {
-        // 如果有变化则更新
         if (prev.obstacleDetected !== obstacleDetected || JSON.stringify(prev.laserScan) !== JSON.stringify(scans)) {
           return { ...prev, laserScan: scans, obstacleDetected };
         }
@@ -237,15 +168,14 @@ export default function App() {
 
       // 实时日志推送雷达测距
       if (obstacleDetected && telemetry.status === RobotStatus.MOVING) {
-        appendLog('/scan', 'WARN', `⚠️ 检测前方障碍距离小于1.5m！自主启动避障制动，下发低速巡航 0.1m/s`);
+        appendLog('/scan', 'WARN', `⚠️ 检测前方障碍距离小于1.5m！自主启动避障制动，下发低速巡航 0.05m/s`);
       }
-    }, 200);
+    }, 150);
 
     return () => clearInterval(scanInterval);
   }, [telemetry.x, telemetry.y, telemetry.yaw, telemetry.status, obstacles]);
 
-  // ==================================== 8. 机器人核心运动学与脚本仿真引擎 (Simulation Engine) ====================================
-  // 运动控制中间变量 (非持久化)
+  // ==================================== 7. 机器人核心运动学与脚本仿真引擎 (Simulation Engine) ====================================
   const [navPath, setNavPath] = useState<{ x: number; y: number }[]>([]);
   const [currentPathNodeIdx, setCurrentPathNodeIdx] = useState(0);
   const [taskWaypointIdx, setTaskWaypointIdx] = useState(0);
@@ -264,7 +194,7 @@ export default function App() {
       if (telemetry.status === RobotStatus.STANDBY) {
         setTelemetry(prev => {
           if (prev.battery < 100) {
-            const nextBat = Math.min(100, prev.battery + 0.5);
+            const nextBat = Math.min(100, prev.battery + 0.4);
             if (Math.round(nextBat * 10) % 50 === 0) {
               appendLog('/status', 'INFO', `⚡ 充电桩电量汇入中: SoC已充至 ${Math.round(nextBat)}%...`);
             }
@@ -281,32 +211,36 @@ export default function App() {
           if (scriptTimer > 0) {
             setScriptTimer(prev => (prev !== null ? prev - 1 : null));
           } else {
-            // 讲解动作结束！切换回到 MOVING 状态前往下一站
+            // 讲解动作/讲解词播放完毕！切换回到 MOVING 状态前往下一站
             setScriptTimer(null);
             const activeTask = tasks.find(t => t.id === telemetry.activeTaskId);
             if (!activeTask) return;
 
             const nextWaypointIdx = taskWaypointIdx + 1;
             if (nextWaypointIdx >= activeTask.poiSequence.length) {
-              // 所有规划节点走完，完成整个任务
-              appendLog('/status', 'INFO', `🏆 全航线任务 [${activeTask.name}] 完美执行完毕！`);
+              // 所有规划节点走完，完成整个巡航序列
+              appendLog('/status', 'INFO', `🏆 全航线导览任务 [${activeTask.name}] 完美执行完毕！`);
               
               if (activeTask.repeatCount === 0) {
-                // 死循环任务，回到充电桩重新跑
-                appendLog('/status', 'INFO', `循环配置为【无限】，即将进行下一轮次导览任务...`);
+                // 死循环任务，重新开始
+                appendLog('/status', 'INFO', `任务配置为【死循环】，即将重新开始进行下一轮巡回讲解...`);
                 setTaskWaypointIdx(0);
                 startLegBetweenPois(activeTask.poiSequence[0], activeTask.poiSequence[1], 0);
               } else {
-                // 单次任务结束，复位到待命充电状态
+                // 单次任务结束，机器人自动停靠充电桩
+                const standby = activeMap.pois.find(p => p.isStandbyPoint) || activeMap.pois[0];
                 setTelemetry(prev => ({
                   ...prev,
                   status: RobotStatus.STANDBY,
                   speed: 0,
                   activeTaskId: null,
                   activePoiIndex: 0,
-                  currentActionText: '导览完毕，机器人进入低功耗待命充电状态'
+                  x: standby?.x ?? prev.x,
+                  y: standby?.y ?? prev.y,
+                  yaw: standby?.yaw ?? prev.yaw,
+                  currentActionText: '导览完毕。星蚁机器人已完美靠拢原点充电。'
                 }));
-                appendLog('/status', 'INFO', `正在接入待机充电桩桩头，启动锂电池自适应均衡养护。`);
+                appendLog('/status', 'INFO', `正在对齐充电桩触片，接入待机充电头进行电量养护。`);
               }
             } else {
               // 还有下一站，开始规划下一航段
@@ -319,10 +253,10 @@ export default function App() {
         return;
       }
 
-      // D. 正在自动巡航巡航 (MOVING) - 底盘平滑控制算法
+      // D. 正在自动巡航 (MOVING) - 移动控制
       if (telemetry.status === RobotStatus.MOVING) {
         if (navPath.length === 0 || currentPathNodeIdx >= navPath.length) {
-          // 当前段路网已到底，进入该展位的讲解脚本阶段
+          // 当前拐点已跑完，进入该展位的讲解脚本阶段
           handleArrivedAtPOI();
           return;
         }
@@ -332,39 +266,37 @@ export default function App() {
         const dy = targetNode.y - telemetry.y;
         const dist = getDistance({ x: telemetry.x, y: telemetry.y }, targetNode);
 
-        // 如果距离当前临时拐角点很近了，跳向下一个路网节点
+        // 如果非常近了，切换至下一个拐角节点
         if (dist < 4) {
           setCurrentPathNodeIdx(prev => prev + 1);
           return;
         }
 
-        // 计算航向角 Yaw (0-360)
+        // 计算朝向角 (0-360)
         let targetYaw = (Math.atan2(dy, dx) * 180) / Math.PI;
         if (targetYaw < 0) targetYaw += 360;
 
-        // 模拟舵机平滑转角 (Steering Interpolation)
+        // 平滑插值转动
         let deltaYaw = targetYaw - telemetry.yaw;
         if (deltaYaw > 180) deltaYaw -= 360;
         if (deltaYaw < -180) deltaYaw += 360;
         const nextYaw = (telemetry.yaw + deltaYaw * 0.25 + 360) % 360;
 
-        // 根据安全避障，动态缩放车速
-        let speed = 0.8; // 正常巡航 0.8 m/s
+        // 测算速度限制
+        let speed = 0.8; 
         if (telemetry.obstacleDetected) {
-          speed = 0.05; // 发现障碍，极速刹车制动
+          speed = 0.05; // 遇阻极慢或停止
         } else if (dist < 20) {
-          speed = 0.4; // 靠近拐角/站台，提前平滑减速
+          speed = 0.45; // 慢速入站
         }
 
-        // 位置累加，分辨率折算：每像素相当于0.05米
-        // 速度是 m/s，乘以 100ms周期 = 步进距离
-        // 步进距离 = speed * 10 * 0.1s / 0.05
-        const step = speed * 4; 
+        // 进给计算
+        const step = speed * 4.2; 
         const nextX = telemetry.x + step * Math.cos((nextYaw * Math.PI) / 180);
         const nextY = telemetry.y + step * Math.sin((nextYaw * Math.PI) / 180);
 
-        // 缓慢消耗电量
-        const nextBattery = Math.max(0, telemetry.battery - 0.04);
+        // 电量衰减
+        const nextBattery = Math.max(0, telemetry.battery - 0.03);
 
         setTelemetry(prev => ({
           ...prev,
@@ -375,17 +307,11 @@ export default function App() {
           battery: nextBattery
         }));
 
-        // 实时硬件串口日志下发
-        if (Math.random() < 0.2) {
+        if (Math.random() < 0.15) {
           appendLog(
             '/cmd_vel',
             'INFO',
-            `📡 下发底盘指令 -> 线速度 v: ${speed.toFixed(2)} m/s, 角速度 ω: ${(deltaYaw * 0.05).toFixed(2)} rad/s`
-          );
-          appendLog(
-            '/odom',
-            'INFO',
-            `🛰️ 传感器航位推算实时位姿 -> x: ${Math.round(nextX)}, y: ${Math.round(nextY)}, yaw: ${Math.round(nextYaw)}°`
+            `📡 巡航进给 -> 线速度 v: ${speed.toFixed(2)} m/s, 角位角 ω: ${(deltaYaw * 0.05).toFixed(2)} rad/s`
           );
         }
       }
@@ -394,23 +320,22 @@ export default function App() {
     return () => clearInterval(physicsInterval);
   }, [telemetry.status, telemetry.emergencyStop, navPath, currentPathNodeIdx, taskWaypointIdx, scriptTimer, telemetry.x, telemetry.y, telemetry.yaw, telemetry.obstacleDetected, telemetry.battery]);
 
-  // ==================================== 9. 底盘规划执行流程逻辑 ====================================
+  // ==================================== 8. 底盘导航逻辑 ====================================
 
-  // A. 开启特定 leg 的路径规划
+  // A. 开启特定 leg 的航线段移动
   const startLegBetweenPois = (fromId: string, toId: string, nextIdx: number) => {
-    // 跨地图同名点位校验
-    const fromPoi = activeMap.pois.find(p => p.id === fromId || p.name === fromId);
-    const toPoi = activeMap.pois.find(p => p.id === toId || p.name === toId);
+    const fromPoi = activeMap.pois.find(p => p.id === fromId);
+    const toPoi = activeMap.pois.find(p => p.id === toId);
 
     if (!fromPoi || !toPoi) {
-      appendLog('/navigation', 'ERROR', `无法开始规划：点位 [${fromId}] 或 [${toId}] 缺失`);
+      appendLog('/navigation', 'ERROR', `无法规划：航点点位信息异常缺失`);
       setTelemetry(prev => ({ ...prev, status: RobotStatus.ERROR }));
       return;
     }
 
     const pathPoints = findTopologyPath(fromPoi.id, toPoi.id, activeMap);
     if (!pathPoints) {
-      appendLog('/navigation', 'ERROR', `拓扑图断开！无法连接 [${fromPoi.name}] 到 [${toPoi.name}] 的可用路径。`);
+      appendLog('/navigation', 'ERROR', `无法连接 [${fromPoi.name}] 到 [${toPoi.name}] 的拓扑线路。`);
       setTelemetry(prev => ({ ...prev, status: RobotStatus.ERROR }));
       return;
     }
@@ -419,59 +344,56 @@ export default function App() {
     setCurrentPathNodeIdx(0);
     setTaskWaypointIdx(nextIdx);
 
-    // 播放该段移动前的预警词/动作 (FT-03)
-    const voiceMsg = fromPoi.speechBefore || '出发前往下一展位';
-    const actionMsg = fromPoi.actionBefore || '闪烁氛围灯';
-
     setTelemetry(prev => ({
       ...prev,
       status: RobotStatus.MOVING,
       activePoiIndex: nextIdx,
-      currentActionText: `【指令下发】 ${voiceMsg} | 执行动作: ${actionMsg}`
+      currentActionText: `【自动巡航】正在前往展点：[${toPoi.name}]`
     }));
 
-    appendLog('/navigation', 'INFO', `🗺️ A*网格规划成功。下一段路径长: ${pathPoints.length} 关键点 | 预计耗时: ${Math.round(pathPoints.length / 2)}秒`);
-    appendLog('/speech_service', 'INFO', `🔊 播报TTS移动警告: "${voiceMsg}"`);
-    appendLog('/actuators', 'INFO', `💡 执行辅助动作: "${actionMsg}"`);
+    appendLog('/navigation', 'INFO', `🗺️ 路径生成：${pathPoints.length} 个轨迹节点 | 自主巡航下发中`);
   };
 
-  // B. 到达目标 POI
+  // B. 精准抵达点位，播放讲解词动作
   const handleArrivedAtPOI = () => {
     const activeTask = tasks.find(t => t.id === telemetry.activeTaskId);
     if (!activeTask) return;
 
     const arrivedPoiId = activeTask.poiSequence[taskWaypointIdx];
-    const poi = activeMap.pois.find(p => p.id === arrivedPoiId || p.name === arrivedPoiId);
+    const poi = activeMap.pois.find(p => p.id === arrivedPoiId);
 
     if (poi) {
-      const speech = poi.speechAfter || '各位贵宾，我们已经到达展台。';
-      const action = poi.actionAfter || '点头微笑致意';
-      const delay = poi.delayAfter || 4; // 默认停留4秒
+      // 导览讲解：支持音频和静默等待 (FT-02: 到达动作支持语音播放和停留等待)
+      const isAudio = poi.actionType === 'audio' && poi.audioFile;
+      const delay = 5; // 默认到达停留 5s 进行展示讲解
 
       setTelemetry(prev => ({
         ...prev,
         status: RobotStatus.ACTION_PLAYING,
         speed: 0,
-        currentActionText: `📢 ${speech} [进行动作: ${action}]`
+        currentActionText: isAudio
+          ? `🔊 语音播报讲解中: "${poi.audioFile}"`
+          : `⏳ 静默展示讲解中 (预计停留 ${delay}s)`
       }));
 
-      // 设置脚本驻留秒数计时器
       setScriptTimer(delay);
 
-      appendLog('/status', 'INFO', `📍 顺利精准抵达 [${poi.name}]。驻留讲解计时启动: ${delay}秒`);
-      appendLog('/speech_service', 'INFO', `🔊 正在向访客播报对应展区讲解词: "${speech}"`);
-      appendLog('/actuators', 'INFO', `🤖 执行编排肢体手势动作: "${action}"`);
+      appendLog('/status', 'INFO', `📍 精准停靠展位：[${poi.name}]。`);
+      if (isAudio) {
+        appendLog('/speech_service', 'INFO', `🔊 底盘音响正播放对应讲解音频: "${poi.audioFile}"`);
+      } else {
+        appendLog('/actuators', 'INFO', `⏳ 执行站台静默等待，展示导览模型`);
+      }
     } else {
-      // 容错：直接跳过
       setScriptTimer(1);
     }
   };
 
-  // ==================================== 10. 用户交互指令控制面板 (Triggers) ====================================
+  // ==================================== 9. 用户交互触发控制器 ====================================
   const triggerNavigation = (action: 'localize' | 'start' | 'pause' | 'resume' | 'stop' | 'toggle-lidar', taskId?: string) => {
     switch (action) {
       case 'localize':
-        // 手动粒子重定位标定
+        // 一键高精定位对齐
         const standbyPoi = activeMap.pois.find(p => p.isStandbyPoint) || activeMap.pois[0];
         if (standbyPoi) {
           setTelemetry(prev => ({
@@ -483,9 +405,9 @@ export default function App() {
             isLocalized: true,
             speed: 0,
             obstacleDetected: false,
-            currentActionText: '物理定位重置标定成功！'
+            currentActionText: '高精度 AMCL 重定位校正成功！'
           }));
-          appendLog('/status', 'INFO', `🟢 激光点云扫描与局部网格对齐自检成功。粒子收敛AMCL重定位就绪。当前标定坐标: (${standbyPoi.x}, ${standbyPoi.y})`);
+          appendLog('/status', 'INFO', `🟢 融合定位自检成功。标定基准充电桩原点坐标: (${standbyPoi.x}, ${standbyPoi.y})`);
         }
         break;
 
@@ -494,14 +416,8 @@ export default function App() {
         const task = tasks.find(t => t.id === taskId);
         if (!task) return;
 
-        appendLog('/status', 'INFO', `▶️ 操控终端下发全局大任务导览指令: [${task.name}]`);
+        appendLog('/status', 'INFO', `▶️ 终端启动导览巡航任务: [${task.name}]`);
         
-        // 检查首段
-        if (task.poiSequence.length < 2) {
-          appendLog('/status', 'ERROR', `无法开始：任务序列的有效点位不足 2 个。`);
-          return;
-        }
-
         setTelemetry(prev => ({
           ...prev,
           activeTaskId: taskId,
@@ -512,45 +428,43 @@ export default function App() {
         break;
 
       case 'pause':
-        // 暂停巡航
         setTelemetry(prev => ({
           ...prev,
           status: RobotStatus.PAUSED,
           speed: 0,
-          currentActionText: '⚙️ 终端指令: 巡航动作已挂起暂停'
+          currentActionText: '⚙️ 机器人原地暂停挂起'
         }));
-        appendLog('/status', 'WARN', `⏸ 操控终端下发 PAUSE 挂起指令。底盘制动停转，动作序列中止。`);
+        appendLog('/status', 'WARN', `⏸ 终端下发 PAUSE 指令。线速度刹停，讲解动作序列锁存挂起。`);
         break;
 
       case 'resume':
-        // 恢复巡航
         setTelemetry(prev => ({
           ...prev,
           status: RobotStatus.MOVING,
-          currentActionText: '⚙️ 终端指令: 导览恢复继续巡航'
+          currentActionText: '⚙️ 机器人恢复自动巡航'
         }));
-        appendLog('/status', 'INFO', `▶ 操控终端下发 RESUME 恢复指令。重新唤醒动力底盘。`);
+        appendLog('/status', 'INFO', `▶ 终端下发 RESUME 指令。重新唤醒动力轮毂。`);
         break;
 
       case 'stop':
-        // 急停/结束
+        // 急停/停止动作 (急停开关显眼，一键触发自动刹停并结束，无二次确认)
         setTelemetry(prev => {
           const wasStop = prev.emergencyStop;
           const standby = activeMap.pois.find(p => p.isStandbyPoint) || activeMap.pois[0];
           
           if (!wasStop) {
-            // 触发物理硬急停锁死
-            appendLog('/status', 'ERROR', `🚨 EMERGENCY STOP！操控板触发物理级急停！强切断电，电机抱死。`);
+            appendLog('/status', 'ERROR', `🚨 EMERGENCY STOP！操控板触发硬件急停锁定！航线序列强行终止，轮毂电机抱死。`);
             return {
               ...prev,
               status: RobotStatus.ERROR,
               speed: 0,
               emergencyStop: true,
-              currentActionText: '⛔ 物理急停锁死状态！电控底座断电，解除急停前将锁死所有功能。'
+              activeTaskId: null,
+              activePoiIndex: 0,
+              currentActionText: '⛔ 底盘锁死状态！请释放急停键以恢复正常动作。'
             };
           } else {
-            // 释放急停，安全复位
-            appendLog('/status', 'INFO', `🟢 急停开关释放恢复。机器人电机已通电，就绪。`);
+            appendLog('/status', 'INFO', `🟢 硬件急停已释放。安全机制已重置。机器人电机通电。`);
             return {
               ...prev,
               status: RobotStatus.IDLE,
@@ -558,7 +472,9 @@ export default function App() {
               emergencyStop: false,
               x: standby?.x ?? prev.x,
               y: standby?.y ?? prev.y,
-              currentActionText: '急停已解除。安全自检已复位。'
+              activeTaskId: null,
+              activePoiIndex: 0,
+              currentActionText: '急停已解除。安全自检已就绪。'
             };
           }
         });
@@ -566,12 +482,11 @@ export default function App() {
 
       case 'toggle-lidar':
         setShowLidar(prev => !prev);
-        appendLog('/scan', 'INFO', `激光可视层切换: ${!showLidar ? '显示' : '隐藏'}`);
+        appendLog('/scan', 'INFO', `激光可视层切换: ${!showLidar ? '开启' : '关闭'}`);
         break;
     }
   };
 
-  // 11. 地图及POIs自定义更新同步
   const handleMapUpdate = (updatedMap: RobotMap) => {
     const updatedMaps = maps.map(m => (m.id === updatedMap.id ? updatedMap : m));
     setMaps(updatedMaps);
@@ -579,30 +494,30 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-900 text-slate-100 flex flex-col font-sans" id="stellar-navigation-root-viewport">
-      {/* ==================================== 顶部高逼格导航 Bar ==================================== */}
-      <header className="bg-slate-800/90 border-b border-slate-700 px-6 py-3.5 sticky top-0 z-40 backdrop-blur-md flex flex-wrap gap-4 justify-between items-center shadow-lg">
+      {/* ==================================== 顶栏 Header ==================================== */}
+      <header className="bg-slate-800/95 border-b border-slate-700 px-6 py-3.5 sticky top-0 z-40 backdrop-blur-md flex flex-wrap gap-4 justify-between items-center shadow-lg">
         <div className="flex items-center gap-3">
-          <div className="w-8 h-8 bg-blue-500 rounded-lg flex items-center justify-center text-white font-black text-lg shadow-md shadow-blue-500/20">
-            S
+          <div className="w-8 h-8 bg-blue-600 rounded-lg flex items-center justify-center text-white font-black text-lg shadow-md shadow-blue-500/20">
+            A
           </div>
           <div>
             <h1 className="text-sm font-black tracking-wider text-slate-100 uppercase flex items-center gap-1.5">
               星蚁导览系统
               <span className="text-[9px] bg-blue-500/10 text-blue-400 border border-blue-500/20 font-bold px-2 py-0.5 rounded-full">
-                v1.0
+                蚂蚁机器人实验室
               </span>
             </h1>
-            <p className="text-[10px] text-slate-400 font-medium font-sans">Ant Navigation Engine • 室内高精 SLAM 地图建模与硬件监控台</p>
+            <p className="text-[10px] text-slate-400 font-medium">Ant Navigation Suite • 室内高精自主移动底盘与工业监控台</p>
           </div>
         </div>
 
-        {/* 顶部主工作台选项卡组 */}
+        {/* 核心工作流选项卡 */}
         <div className="flex bg-slate-950 border border-slate-800 p-1 rounded-xl text-xs font-semibold gap-1 shadow-inner">
           <button
             onClick={() => setActiveTab('monitor')}
             className={`px-4 py-1.5 rounded-lg flex items-center gap-2 transition cursor-pointer ${
               activeTab === 'monitor'
-                ? 'bg-blue-500 text-white shadow-md font-bold'
+                ? 'bg-blue-600 text-white shadow shadow-blue-500/20 font-bold'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
@@ -610,40 +525,43 @@ export default function App() {
             遥测监控 & 现场运行
           </button>
           <button
-            onClick={() => setActiveTab('editor')}
+            onClick={() => {
+              setActiveTab('editor');
+              setEditMode('select');
+            }}
             className={`px-4 py-1.5 rounded-lg flex items-center gap-2 transition cursor-pointer ${
               activeTab === 'editor'
-                ? 'bg-blue-500 text-white shadow-md font-bold'
+                ? 'bg-blue-600 text-white shadow shadow-blue-500/20 font-bold'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
             <Map className="w-4 h-4" />
-            室内地图 ＆ 禁区建模
+            地图管理 & 标定建模
           </button>
           <button
             onClick={() => setActiveTab('designer')}
             className={`px-4 py-1.5 rounded-lg flex items-center gap-2 transition cursor-pointer ${
               activeTab === 'designer'
-                ? 'bg-blue-500 text-white shadow-md font-bold'
+                ? 'bg-blue-600 text-white shadow shadow-blue-500/20 font-bold'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
             <ClipboardList className="w-4 h-4" />
-            航线编排 & 热键映射
+            航线编排 & 任务管理
           </button>
         </div>
 
-        {/* 顶部右侧：遥测简易状态指示 (Sleek Theme Requirement) */}
+        {/* 右侧：电量与定位简报 */}
         <div className="flex items-center gap-5">
-          <div className="flex items-center gap-2.5 bg-green-500/10 text-green-400 border border-green-500/20 px-3 py-1.5 rounded-full text-xs font-semibold">
-            <div className={`w-2 h-2 rounded-full ${telemetry.emergencyStop ? 'bg-red-500' : 'bg-green-500 animate-pulse'}`}></div>
-            <span>机器人状态：{telemetry.emergencyStop ? '急停锁定' : '在线'}</span>
+          <div className="flex items-center gap-2.5 bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-3 py-1.5 rounded-full text-xs font-semibold">
+            <div className={`w-2 h-2 rounded-full ${telemetry.emergencyStop ? 'bg-red-500' : 'bg-emerald-500 animate-pulse'}`}></div>
+            <span>{telemetry.emergencyStop ? '急停断电锁定' : '硬件在线'}</span>
           </div>
           <div className="flex items-center gap-2">
             <span className="text-slate-400 text-xs font-medium">电量</span>
-            <div className="w-10 h-4 bg-slate-700 rounded-sm relative overflow-hidden border border-slate-600">
+            <div className="w-10 h-3.5 bg-slate-700 rounded relative overflow-hidden border border-slate-600">
               <div 
-                className={`h-full rounded-sm transition-all duration-300 ${telemetry.battery > 20 ? 'bg-green-500' : 'bg-red-500 animate-pulse'}`}
+                className={`h-full rounded transition-all duration-300 ${telemetry.battery > 20 ? 'bg-emerald-500' : 'bg-rose-500 animate-pulse'}`}
                 style={{ width: `${telemetry.battery}%` }}
               ></div>
             </div>
@@ -652,64 +570,45 @@ export default function App() {
         </div>
       </header>
 
-      {/* ==================================== 主体工作区 (双栏布局) ==================================== */}
+      {/* ==================================== 工作区双栏布局 ==================================== */}
       <main className="flex-1 p-5 grid grid-cols-1 xl:grid-cols-12 gap-5 max-w-7xl mx-auto w-full">
-        {/* 左/上侧：全功能交互式 SVG 高清地图大屏 (2/3 宽度) */}
-        <section className="xl:col-span-8 flex flex-col gap-4">
+        
+        {/* 左侧：平面雷达与拓扑路径大屏 */}
+        <section className="xl:col-span-7 flex flex-col gap-4">
           <div className="bg-slate-800 border border-slate-700 rounded-xl p-3 flex justify-between items-center text-xs font-semibold shadow-md">
             <span className="text-slate-300 flex items-center gap-2">
-              🧭 现场 SLAM 平面点云拓扑图 (SVG 高分辨率可视层)
+              🧭 现场 SLAM 点云平面拓扑航道 (高精度渲染)
             </span>
             
-            {/* 仅在地图管理页时，展示多样的画图画点状态栏 */}
             {activeTab === 'editor' && (
               <div className="flex bg-slate-950 border border-slate-800 p-0.5 rounded-lg gap-1">
                 <button
                   onClick={() => setEditMode('select')}
-                  className={`px-2.5 py-1 rounded-md text-[11px] cursor-pointer transition ${
-                    editMode === 'select' ? 'bg-blue-500/15 text-blue-400 border border-blue-500/20 font-bold' : 'text-slate-500 hover:text-slate-300'
+                  className={`px-3 py-1 rounded-md text-[11px] cursor-pointer transition ${
+                    editMode === 'select' ? 'bg-blue-600/15 text-blue-400 border border-blue-500/20 font-bold' : 'text-slate-500 hover:text-slate-300'
                   }`}
-                  title="鼠标拖拽移动点位或调整朝向角"
+                  title="鼠标拖动标定好的点位或旋转朝向"
                 >
-                  🖐️ 拖拽选择
-                </button>
-                <button
-                  onClick={() => setEditMode('add-poi')}
-                  className={`px-2.5 py-1 rounded-md text-[11px] cursor-pointer transition ${
-                    editMode === 'add-poi' ? 'bg-blue-500/15 text-blue-400 border border-blue-500/20 font-bold' : 'text-slate-500 hover:text-slate-300'
-                  }`}
-                  title="在地图上单击直接创建新的高精度导航点"
-                >
-                  📍 标定POI点
+                  🖐️ 拖动选择
                 </button>
                 <button
                   onClick={() => setEditMode('draw-path')}
-                  className={`px-2.5 py-1 rounded-md text-[11px] cursor-pointer transition ${
-                    editMode === 'draw-path' ? 'bg-blue-500/15 text-blue-400 border border-blue-500/20 font-bold' : 'text-slate-500 hover:text-slate-300'
+                  className={`px-3 py-1 rounded-md text-[11px] cursor-pointer transition ${
+                    editMode === 'draw-path' ? 'bg-blue-600/15 text-blue-400 border border-blue-500/20 font-bold' : 'text-slate-500 hover:text-slate-300'
                   }`}
-                  title="依次选择两个导航点连线，构建拓扑航道"
+                  title="依次点击两个任务点进行直线连线，生成拓扑航线"
                 >
                   🛣️ 连线拓扑
-                </button>
-                <button
-                  onClick={() => setEditMode('forbidden')}
-                  className={`px-2.5 py-1 rounded-md text-[11px] cursor-pointer transition ${
-                    editMode === 'forbidden' ? 'bg-blue-500/15 text-blue-400 border border-blue-500/20 font-bold' : 'text-slate-500 hover:text-slate-300'
-                  }`}
-                  title="拉取安全警戒区域，机器人将自动避开"
-                >
-                  🚫 绘制禁区
                 </button>
               </div>
             )}
 
-            {/* 仅在监控大页展示：障碍物放置器 */}
             {activeTab === 'monitor' && (
               <div className="flex bg-slate-950 border border-slate-850 p-0.5 rounded-lg gap-1">
                 <button
                   onClick={() => setEditMode('select')}
                   className={`px-3 py-1 rounded-md text-[11px] cursor-pointer transition ${
-                    editMode === 'select' ? 'bg-slate-850 text-blue-400 font-bold' : 'text-slate-500 hover:text-slate-300'
+                    editMode === 'select' ? 'bg-slate-850 text-blue-400 font-bold' : 'text-slate-500 hover:text-slate-350'
                   }`}
                 >
                   🎯 漫游选择
@@ -717,11 +616,11 @@ export default function App() {
                 <button
                   onClick={() => setEditMode('obstacle')}
                   className={`px-3 py-1 rounded-md text-[11px] cursor-pointer transition ${
-                    editMode === 'obstacle' ? 'bg-red-950/40 text-red-400 border border-red-900/40 font-bold' : 'text-slate-500 hover:text-red-400'
+                    editMode === 'obstacle' ? 'bg-rose-950/40 text-rose-400 border border-rose-900/40 font-bold' : 'text-slate-500 hover:text-rose-400'
                   }`}
-                  title="点击可在航道中随处设置测试路障，验证机器人刹停避障安全性"
+                  title="点击画布抛投临时仿真障碍物，测试底盘雷达避障安全性"
                 >
-                  ⚠️ 抛设障碍物
+                  ⚠️ 抛设阻挡物
                 </button>
               </div>
             )}
@@ -740,8 +639,8 @@ export default function App() {
           />
         </section>
 
-        {/* 右/下侧：深度管理交互卡片区域 (1/3 宽度) */}
-        <section className="xl:col-span-4 flex flex-col gap-4">
+        {/* 右侧：深度交互控制与管理模块 */}
+        <section className="xl:col-span-5 flex flex-col gap-4">
           {activeTab === 'monitor' && (
             <ExecutionCenter
               map={activeMap}
@@ -767,6 +666,8 @@ export default function App() {
               }}
               selectedPOI={activeMap.pois.find(p => p.id === selectedPOIId) || null}
               onSelectPOI={(poi) => setSelectedPOIId(poi ? poi.id : null)}
+              telemetry={telemetry}
+              onUpdateTelemetry={setTelemetry}
             />
           )}
 
@@ -775,23 +676,21 @@ export default function App() {
               map={activeMap}
               tasks={tasks}
               onUpdateTasks={setTasks}
-              commands={commands}
-              onUpdateCommands={setCommands}
             />
           )}
         </section>
       </main>
 
-      {/* ==================================== 全屏底线：硬件层桥接预留声明 ==================================== */}
+      {/* ==================================== 底部信息栏 ==================================== */}
       <footer className="mt-auto bg-slate-950 border-t border-slate-850 px-6 py-4 text-center text-[10px] text-slate-500 font-mono flex flex-wrap gap-4 justify-between items-center">
         <span>© 2026 蚂蚁机器人实验室 Ant Navigation Lab. 保留所有版权。</span>
         <div className="flex gap-4">
           <span className="flex items-center gap-1">
-            <span className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse"></span>
-            ROS2 WebSocket Bridge: 预留适配 (Port 9090)
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+            ROS2 WebSocket Bridge (Port 9090): 正常连接中
           </span>
-          <span>ROS2 Distro: Humble / Iron</span>
-          <span>定位芯片协议: NMEA-0183 RTK</span>
+          <span>ROS2 Distro: Humble</span>
+          <span>定位协议: RTK NMEA-0183</span>
         </div>
       </footer>
     </div>

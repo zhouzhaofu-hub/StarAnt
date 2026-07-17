@@ -199,7 +199,7 @@ export function validateNavigationTask(
         const segStart = route[j];
         const segEnd = route[j + 1];
         
-        for (const zone of map.forbiddenZones) {
+        for (const zone of map.forbiddenZones || []) {
           if (isSegmentColliding(segStart, segEnd, zone)) {
             errors.push(`规划路径段 (坐标: ${Math.round(segStart.x)},${Math.round(segStart.y)} -> ${Math.round(segEnd.x)},${Math.round(segEnd.y)}) 穿过了安全禁区 [${zone.name}]！请重新配置路径或调整禁区。`);
           }

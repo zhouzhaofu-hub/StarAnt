@@ -30,8 +30,8 @@ export default function ExecutionCenter({
   topicLogs,
   onClearLogs
 }: ExecutionCenterProps) {
-  const [showValidation, setShowValidation] = useState(false);
-  const [validationChecklist, setValidationChecklist] = useState<{ label: string; passed: boolean; desc: string }[]>([]);
+  // 拦截前置校验弹层
+  const [blockingErrors, setBlockingErrors] = useState<string[] | null>(null);
   const terminalEndRef = useRef<HTMLDivElement | null>(null);
 
   // 滚动日志到底部
@@ -41,414 +41,322 @@ export default function ExecutionCenter({
     }
   }, [topicLogs]);
 
-  // 计算前置校验
+  // 硬前置校验（必须通过以下 3 项校验方可运行）
   const handleStartTaskClick = () => {
+    const errors: string[] = [];
     const taskObj = tasks.find(t => t.id === selectedTaskId);
+    
     if (!taskObj) {
-      alert('请先选择一个待执行任务！');
+      alert('请先在下拉列表中选择一个待执行的导览任务序列！');
       return;
     }
 
-    // 运行地图数学校验
-    const validation = validateNavigationTask(taskObj, map);
+    // 校验项 1：是否启用/激活了地图
+    if (!map || !map.isActive) {
+      errors.push('🔴 系统未启用当前地图：运行前必须有且仅有一张被设置为“启用”状态的平面环境地图。');
+    }
 
-    const checklist = [
-      {
-        label: '地图与拓扑路径完整性',
-        passed: validation.isValid,
-        desc: validation.isValid ? '点位一致，路径无安全穿仓或禁区碰撞。' : validation.errors.join('; ')
-      },
-      {
-        label: '机器人激光定位状态',
-        passed: telemetry.isLocalized,
-        desc: telemetry.isLocalized ? '定位成功 (AMCL粒子收敛置信度 > 98%)' : '未定位 (必须至待机桩充电点初始化定位)'
-      },
-      {
-        label: '急停开关 (Emergency Stop) 状态',
-        passed: !telemetry.emergencyStop,
-        desc: !telemetry.emergencyStop ? '急停未释放，物理断电保护解除' : '急停处于触发锁定状态，禁止运动下发！'
-      },
-      {
-        label: '环境激光测距传感器 (LIDAR) 自检',
-        passed: true,
-        desc: '星蚁 3D 激光雷达在线，障碍感知功能正常'
+    // 校验项 2：任务中的所有目标任务点是否均存在于启用地图中，且均有拓扑路径
+    if (taskObj.poiSequence.length < 2) {
+      errors.push('🔴 路径序列点数不足：执行导览任务至少需要编排 2 个或以上的标定任务点。');
+    } else {
+      const validation = validateNavigationTask(taskObj, map);
+      if (!validation.isValid) {
+        validation.errors.forEach(err => {
+          errors.push(`🔴 航线拓扑断开或不合法：${err}`);
+        });
       }
-    ];
+    }
 
-    setValidationChecklist(checklist);
-    setShowValidation(true);
-  };
+    // 校验项 3：机器人当前是否处于空闲/就绪/可调度状态
+    if (telemetry.emergencyStop) {
+      errors.push('🔴 硬件阻断：底层急停锁死开关未释放，拒绝接受一切运动下发指令。');
+    } else if (telemetry.status !== RobotStatus.IDLE && telemetry.status !== RobotStatus.STANDBY) {
+      errors.push(`🔴 姿态冲突：机器人当前处于 [${telemetry.status}] 运行中，底盘任务队列非空，拒绝重叠调度。`);
+    }
 
-  const handleConfirmExecute = () => {
-    const allPassed = validationChecklist.every(c => c.passed);
-    if (!allPassed) {
-      alert('❌ 校验未通过！请先解除急停、启动待机点定位或调整重叠禁区。');
+    // 如果有任何一项不通过，弹窗阻断执行
+    if (errors.length > 0) {
+      setBlockingErrors(errors);
       return;
     }
-    setShowValidation(false);
+
+    // 校验通过，直接下发底盘开始自动导览
     onTriggerAction('start', selectedTaskId);
   };
 
-  // 根据当前执行状态返回颜色主题
-  const getStatusColor = () => {
-    switch (telemetry.status) {
-      case RobotStatus.MOVING:
-        return { bg: 'bg-emerald-950/40', border: 'border-emerald-500/50', text: 'text-emerald-400', glow: 'shadow-[0_0_15px_rgba(16,185,129,0.15)]' };
-      case RobotStatus.ACTION_PLAYING:
-        return { bg: 'bg-blue-950/40', border: 'border-blue-500/50', text: 'text-blue-400', glow: 'shadow-[0_0_15px_rgba(59,130,246,0.15)]' };
-      case RobotStatus.PAUSED:
-        return { bg: 'bg-amber-950/40', border: 'border-amber-500/50', text: 'text-amber-400', glow: 'shadow-[0_0_15px_rgba(245,158,11,0.15)]' };
-      case RobotStatus.ERROR:
-        return { bg: 'bg-rose-950/40', border: 'border-rose-500/50', text: 'text-rose-400', glow: 'shadow-[0_0_15px_rgba(239,68,68,0.15)]' };
-      case RobotStatus.STANDBY:
-        return { bg: 'bg-indigo-950/40', border: 'border-indigo-500/50', text: 'text-indigo-400', glow: 'shadow-[0_0_15px_rgba(99,102,241,0.15)]' };
-      default:
-        return { bg: 'bg-slate-900', border: 'border-slate-800', text: 'text-slate-400', glow: '' };
-    }
-  };
-
   const activeTask = tasks.find(t => t.id === telemetry.activeTaskId);
-  const statusTheme = getStatusColor();
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 h-full" id="navigation-execution-center">
-      {/* 1. 左侧：遥控控制台与机器人核心状态机 */}
-      <div className="lg:col-span-4 bg-slate-800 border border-slate-700 rounded-xl p-4 flex flex-col gap-4 shadow-md">
-        <h2 className="text-sm font-semibold text-slate-200 border-b border-slate-700 pb-3 flex items-center gap-2">
-          <Radio className="w-4 h-4 text-blue-400" />
-          仿真运行控制台
-        </h2>
- 
-        {/* 核心状态机大背板 */}
-        <div className={`p-4 rounded-xl border text-center ${statusTheme.bg} ${statusTheme.border} ${statusTheme.glow} transition-all duration-300 flex flex-col gap-2`}>
-          <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">蚂蚁机器人本体状态</span>
-          <div className="flex items-center justify-center gap-2 py-2">
-            <span className="relative flex h-3 w-3">
-              {telemetry.status === RobotStatus.MOVING && (
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75"></span>
-              )}
-              {telemetry.status === RobotStatus.ACTION_PLAYING && (
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75"></span>
-              )}
-              <span className={`relative inline-flex rounded-full h-3 w-3 ${
-                telemetry.status === RobotStatus.MOVING ? 'bg-blue-500' :
-                telemetry.status === RobotStatus.ACTION_PLAYING ? 'bg-indigo-500' :
-                telemetry.status === RobotStatus.PAUSED ? 'bg-amber-500' :
-                telemetry.status === RobotStatus.ERROR ? 'bg-rose-500' : 'bg-slate-500'
-              }`}></span>
-            </span>
-            <span className={`text-xl font-black tracking-widest ${statusTheme.text}`}>
-              {telemetry.status === RobotStatus.MOVING ? '自动巡航中' :
-               telemetry.status === RobotStatus.ACTION_PLAYING ? '动作/语音播放' :
-               telemetry.status === RobotStatus.PAUSED ? '悬停暂停中' :
-               telemetry.status === RobotStatus.ERROR ? '传感器故障/急停' :
-               telemetry.status === RobotStatus.STANDBY ? '待机充电中' : '空闲待命中'}
-            </span>
-          </div>
- 
-          <p className="text-[11px] text-slate-400 px-2 line-clamp-2 min-h-[32px]">
-            {telemetry.currentActionText || (telemetry.status === RobotStatus.STANDBY ? '充电桩就位，正在补充能源 (锂电池自均衡)' : '就绪。等待导览指令下发')}
-          </p>
-        </div>
- 
-        {/* 手动调试与基础底盘校准 */}
-        <div className="bg-slate-900 border border-slate-750 rounded-xl p-3 flex flex-col gap-2.5 text-xs">
-          <span className="text-slate-400 font-bold text-[10px] uppercase">一键定位初始化标定 (Localization)</span>
-          <div className="flex gap-2">
-            <button
-              onClick={() => onTriggerAction('localize')}
-              className="flex-1 py-2 px-3 bg-amber-950 hover:bg-amber-900 text-amber-400 hover:text-amber-300 border border-amber-800 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer"
-              title="初始化激光雷达反射AMCL粒子，机器人定位起点强制设为待机原点"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              待机桩定位自检
-            </button>
-            <button
-              onClick={() => onTriggerAction('toggle-lidar')}
-              className={`py-2 px-3 rounded-lg text-xs font-bold border transition cursor-pointer ${
-                telemetry.status === RobotStatus.ERROR ? 'opacity-40 cursor-not-allowed' : 'hover:bg-slate-800'
-              } ${
-                telemetry.laserScan.length > 0 ? 'bg-blue-950/30 border-blue-800 text-blue-400' : 'bg-slate-900 border-slate-700 text-slate-400'
-              }`}
-            >
-              激光线: {telemetry.laserScan.length > 0 ? '显示' : '隐藏'}
-            </button>
-          </div>
-        </div>
- 
-        {/* 主导览流程触发器 */}
-        <div className="flex-1 flex flex-col gap-2.5">
-          <span className="text-slate-400 font-bold text-[10px] uppercase">选择讲解导览任务</span>
-          <select
-            value={selectedTaskId}
-            onChange={(e) => onSelectTaskId(e.target.value)}
-            disabled={telemetry.status === RobotStatus.MOVING || telemetry.status === RobotStatus.ACTION_PLAYING}
-            className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-300 outline-none focus:border-blue-500 disabled:opacity-50"
-          >
-            <option value="">-- 选择导览任务航线 --</option>
-            {tasks.map(t => (
-              <option key={t.id} value={t.id}>{t.name}</option>
-            ))}
-          </select>
- 
-          {/* 流程遥控大按钮 */}
-          <div className="grid grid-cols-2 gap-2 mt-1">
-            {/* 启动或暂停 */}
-            {telemetry.status === RobotStatus.MOVING || telemetry.status === RobotStatus.ACTION_PLAYING ? (
-              <button
-                onClick={() => onTriggerAction('pause')}
-                className="py-3 px-4 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <Pause className="w-4 h-4 fill-slate-950" />
-                暂停导览
-              </button>
-            ) : telemetry.status === RobotStatus.PAUSED ? (
-              <button
-                onClick={() => onTriggerAction('resume')}
-                className="py-3 px-4 bg-blue-500 hover:bg-blue-600 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer shadow-md shadow-blue-500/10"
-              >
-                <Play className="w-4 h-4 fill-white" />
-                恢复巡航
-              </button>
-            ) : (
-              <button
-                onClick={handleStartTaskClick}
-                className="py-3 px-4 bg-blue-500 hover:bg-blue-600 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer shadow-md shadow-blue-500/10"
-              >
-                <Play className="w-4 h-4 fill-white" />
-                开始执行
-              </button>
-            )}
- 
-            {/* 结束 */}
-            <button
-              onClick={() => onTriggerAction('stop')}
-              disabled={telemetry.status === RobotStatus.IDLE}
-              className="py-3 px-4 bg-slate-700 hover:bg-slate-650 text-slate-200 disabled:opacity-50 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer"
-            >
-              <Square className="w-4 h-4" />
-              结束复位
-            </button>
-          </div>
- 
-          {/* 物理级大急停按钮 */}
-          <button
-            onClick={() => onTriggerAction('stop')}
-            className={`w-full py-4 text-xs font-black tracking-widest uppercase transition rounded-xl flex items-center justify-center gap-2 shadow-lg border cursor-pointer ${
-              telemetry.emergencyStop
-                ? 'bg-blue-950 text-blue-400 border-blue-800'
-                : 'bg-rose-700 hover:bg-rose-600 text-white border-rose-500 animate-pulse'
-            }`}
-          >
-            <Power className="w-4 h-4" />
-            {telemetry.emergencyStop ? '恢复 / 释放硬件急停' : '🚨 EMERGENCY STOP (急停锁死)'}
-          </button>
-        </div>
-      </div>
- 
-      {/* 2. 右侧：机器人遥测面板 (Telemetry) 与轨迹状态监测 */}
-      <div className="lg:col-span-8 flex flex-col gap-4">
-        {/* 四大核心传感器仪表盘 */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
-          {/* 位置 Pose */}
-          <div className="bg-slate-800 border border-slate-700 p-3 rounded-xl flex flex-col gap-1 shadow-sm">
-            <div className="text-slate-400 font-bold uppercase text-[9px] tracking-wider flex items-center gap-1">
-              <Compass className="w-3.5 h-3.5 text-blue-400" />
-              底盘位姿 Pose (X/Y/YAW)
-            </div>
-            <div className="text-base font-extrabold text-slate-100 font-mono mt-1">
-              {Math.round(telemetry.x)} / {Math.round(telemetry.y)}
-            </div>
-            <div className="text-[10px] text-slate-400 font-mono">
-              航向朝向角: {Math.round(telemetry.yaw)}°
-            </div>
-          </div>
- 
-          {/* 速度 Speed */}
-          <div className="bg-slate-800 border border-slate-700 p-3 rounded-xl flex flex-col gap-1 shadow-sm">
-            <div className="text-slate-400 font-bold uppercase text-[9px] tracking-wider flex items-center gap-1">
-              <Gauge className="w-3.5 h-3.5 text-blue-400" />
-              当前航向速度
-            </div>
-            <div className="text-base font-extrabold text-slate-100 font-mono mt-1">
-              {telemetry.speed.toFixed(2)} m/s
-            </div>
-            <div className="text-[10px] text-slate-400 font-mono">
-              限速上限: 1.00 m/s
-            </div>
-          </div>
- 
-          {/* 电量 Battery */}
-          <div className="bg-slate-800 border border-slate-700 p-3 rounded-xl flex flex-col gap-1 shadow-sm">
-            <div className="text-slate-400 font-bold uppercase text-[9px] tracking-wider flex items-center gap-1">
-              <Battery className="w-3.5 h-3.5 text-indigo-400" />
-              电池包电量 SoC
-            </div>
-            <div className="text-base font-extrabold text-slate-100 font-mono mt-1 flex items-center gap-1.5">
-              <div className="w-full bg-slate-900 h-2.5 rounded-full overflow-hidden border border-slate-700 max-w-[50px]">
-                <div
-                  className={`h-full rounded-full ${telemetry.battery > 20 ? 'bg-indigo-500' : 'bg-rose-500'}`}
-                  style={{ width: `${telemetry.battery}%` }}
-                ></div>
-              </div>
-              <span>{Math.round(telemetry.battery)}%</span>
-            </div>
-            <div className="text-[10px] text-slate-400 font-mono">
-              智能充放: {telemetry.status === RobotStatus.STANDBY ? '正在补充 24V' : '放电中'}
-            </div>
-          </div>
- 
-          {/* 避障状态 Lidar Obstacle */}
-          <div className="bg-slate-800 border border-slate-700 p-3 rounded-xl flex flex-col gap-1 shadow-sm">
-            <div className="text-slate-400 font-bold uppercase text-[9px] tracking-wider flex items-center gap-1">
-              <AlertCircle className={`w-3.5 h-3.5 ${telemetry.obstacleDetected ? 'text-rose-500' : 'text-slate-500'}`} />
-              雷达避障状态
-            </div>
-            <div className={`text-base font-extrabold mt-1 ${telemetry.obstacleDetected ? 'text-rose-500' : 'text-blue-400'}`}>
-              {telemetry.obstacleDetected ? '⚠️ 探测到障碍' : '🟢 航路清空'}
-            </div>
-            <div className="text-[10px] text-slate-400 font-mono">
-              避障刹车距离: 0.8m
-            </div>
-          </div>
-        </div>
- 
-        {/* 2.2 任务流程状态航路点跟踪器 */}
-        <div className="bg-slate-800 border border-slate-700 rounded-xl p-3 flex flex-col gap-2 flex-1 shadow-sm">
-          <span className="text-slate-400 font-bold text-[10px] uppercase">当前导览路线各展位进度跟踪</span>
-          {activeTask ? (
-            <div className="flex flex-col gap-2.5 py-1">
-              <div className="text-xs text-slate-200 font-semibold flex justify-between">
-                <span>运行中: {activeTask.name}</span>
-                <span className="font-mono text-blue-400">循环次数: {activeTask.repeatCount === 0 ? '无限循环' : `1/${activeTask.repeatCount}`}</span>
-              </div>
-              
-              {/* 节点气泡进度图 */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2 pt-1 text-[11px]">
-                {activeTask.poiSequence.map((poiId, idx) => {
-                  const poiObj = map.pois.find(p => p.id === poiId);
-                  const isCurrent = telemetry.activePoiIndex === idx;
-                  const isPassed = telemetry.activePoiIndex > idx;
- 
-                  return (
-                    <div
-                      key={`${poiId}-${idx}`}
-                      className={`p-2 rounded-lg border flex flex-col gap-1.5 transition ${
-                        isCurrent
-                          ? 'bg-blue-950/40 border-blue-500/60 text-blue-300 font-extrabold shadow-inner'
-                          : isPassed
-                          ? 'bg-slate-900 border-slate-750 text-slate-500'
-                          : 'bg-slate-900 border-slate-750 text-slate-650'
-                      }`}
-                    >
-                      <div className="flex justify-between items-center">
-                        <span className="font-mono text-[9px] uppercase">展位 #{idx + 1}</span>
-                        {isPassed && <span className="text-blue-500 font-bold">✓</span>}
-                        {isCurrent && <span className="text-blue-400 animate-pulse font-extrabold">▶ 驻留</span>}
-                      </div>
-                      <span className="truncate">{poiObj ? poiObj.name : poiId}</span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          ) : (
-            <div className="flex-1 flex flex-col items-center justify-center text-center p-6 text-slate-500 text-xs">
-              暂无处于执行状态的导览任务。请在左侧选择并点击“开始执行”
-            </div>
-          )}
-        </div>
- 
-        {/* 2.3 底层硬件通信模拟 - 实时 ROS2 终端控制台 (Hardware logs) */}
-        <div className="bg-slate-900 border border-slate-700 rounded-xl p-3 flex flex-col gap-2 h-[190px] shadow-inner">
-          <div className="flex justify-between items-center border-b border-slate-800 pb-1.5">
-            <div className="text-xs font-bold text-slate-400 flex items-center gap-1.5 font-mono">
-              <Terminal className="w-3.5 h-3.5 text-blue-400" />
-              ROS2 / Hardware Topic logs (物理连接仿真终端)
-            </div>
-            <button
-              onClick={onClearLogs}
-              className="text-[9px] text-slate-500 hover:text-slate-300 font-bold border border-slate-750 px-1.5 py-0.5 rounded transition cursor-pointer"
-            >
-              清屏
-            </button>
-          </div>
- 
-          {/* 日志终端显示 */}
-          <div className="flex-1 overflow-y-auto font-mono text-[10px] leading-relaxed pr-1 flex flex-col gap-1 select-text">
-            {topicLogs.map((log) => {
-              let tagColor = 'text-blue-400';
-              if (log.topic.includes('scan') || log.topic.includes('obstacle')) tagColor = 'text-rose-400';
-              else if (log.topic.includes('cmd_vel')) tagColor = 'text-blue-400';
-              else if (log.topic.includes('status')) tagColor = 'text-indigo-400';
- 
-              return (
-                <div key={log.id} className="text-slate-300">
-                  <span className="text-slate-500">[{log.timestamp}]</span>{' '}
-                  <span className={`${tagColor} font-bold`}>{log.topic}</span>:{' '}
-                  <span className="text-slate-400">{log.message}</span>
-                </div>
-              );
-            })}
-            <div ref={terminalEndRef} />
-          </div>
-        </div>
-      </div>
- 
-      {/* ==================================== 3. 任务前置自检校验弹层 Modal ==================================== */}
+    <div className="flex flex-col gap-5 h-full" id="execution-center-mvp-workspace">
+      {/* 阻断警告弹窗 (Iframe 兼容、多状态硬核校验) */}
       <AnimatePresence>
-        {showValidation && (
-          <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-50 flex items-center justify-center p-4">
+        {blockingErrors && (
+          <div className="fixed inset-0 bg-slate-950/85 backdrop-blur-md z-50 flex items-center justify-center p-4">
             <motion.div
               initial={{ scale: 0.95, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.95, opacity: 0 }}
-              className="bg-slate-800 border border-slate-700 rounded-2xl w-full max-w-lg shadow-2xl p-5 flex flex-col gap-4 text-xs text-slate-200"
+              className="bg-slate-900 border-2 border-rose-950 rounded-2xl w-full max-w-lg shadow-2xl p-6 flex flex-col gap-4 text-xs text-slate-200"
             >
-              <div className="border-b border-slate-700 pb-3 flex items-center gap-2">
-                <ShieldAlert className="w-5 h-5 text-amber-500" />
+              <div className="border-b border-rose-900/40 pb-3 flex items-center gap-3">
+                <ShieldAlert className="w-6 h-6 text-rose-500 shrink-0" />
                 <div>
-                  <h3 className="text-sm font-bold text-slate-200">FE-01 星蚁底座导航前置校验机制</h3>
-                  <p className="text-[10px] text-slate-400">保障工业及访客物理安全，自动对硬件进行预加载排查</p>
+                  <h3 className="text-sm font-bold text-rose-400">星蚁导航系统 • 拦截前置校验失败</h3>
+                  <p className="text-[10px] text-slate-400">为保障底盘和人员安全，必须通过全部 3 项硬核状态自检</p>
                 </div>
               </div>
- 
-              {/* 检查结果列 */}
-              <div className="flex flex-col gap-2.5">
-                {validationChecklist.map((item, idx) => (
-                  <div key={idx} className="p-3 bg-slate-900 border border-slate-750 rounded-xl flex gap-3 items-start">
-                    {item.passed ? (
-                      <CheckCircle2 className="w-5 h-5 text-blue-400 shrink-0 mt-0.5" />
-                    ) : (
-                      <AlertCircle className="w-5 h-5 text-rose-500 shrink-0 mt-0.5" />
-                    )}
-                    <div>
-                      <h4 className="font-bold text-slate-300">{item.label}</h4>
-                      <p className="text-[10px] text-slate-500 leading-relaxed mt-0.5">{item.desc}</p>
-                    </div>
+
+              <div className="flex flex-col gap-2.5 my-1.5 max-h-[250px] overflow-y-auto pr-1">
+                {blockingErrors.map((err, idx) => (
+                  <div key={idx} className="p-3 bg-rose-950/20 border border-rose-900/30 rounded-xl text-rose-350 leading-relaxed font-semibold">
+                    {err}
                   </div>
                 ))}
               </div>
- 
-              {/* 底部确认操作 */}
-              <div className="flex justify-end gap-2 border-t border-slate-700 pt-3">
+
+              <div className="flex justify-end gap-2 border-t border-slate-800 pt-4">
                 <button
-                  onClick={() => setShowValidation(false)}
-                  className="px-4 py-2 bg-slate-700 text-slate-400 hover:text-slate-200 hover:bg-slate-650 rounded-lg font-bold transition cursor-pointer"
+                  onClick={() => setBlockingErrors(null)}
+                  className="px-5 py-2.5 bg-slate-800 hover:bg-slate-750 text-slate-300 rounded-lg font-bold transition cursor-pointer"
                 >
-                  取消执行
-                </button>
-                <button
-                  onClick={handleConfirmExecute}
-                  className="px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white rounded-lg font-bold transition cursor-pointer shadow-md shadow-blue-500/10"
-                >
-                  确认并通过前置校验 (下发底盘)
+                  返回调整
                 </button>
               </div>
             </motion.div>
           </div>
         )}
       </AnimatePresence>
+
+      {/* ==================== 1. Sleek 3-Parameter Top Metrics Bar (三项监测数据) ==================== */}
+      <div className="grid grid-cols-3 gap-4" id="essential-telemetry-three-metrics-bar">
+        {/* 监测 1: 连接状态 */}
+        <div className="bg-slate-800 border border-slate-700 rounded-xl p-3.5 flex flex-col justify-between shadow-md">
+          <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block">1. 硬件连接状态</span>
+          <div className="flex items-center gap-2 mt-1.5">
+            <span className="relative flex h-2.5 w-2.5 shrink-0">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
+            </span>
+            <span className="text-sm font-extrabold text-slate-100">物理连接在线</span>
+          </div>
+          <span className="text-[9px] text-slate-500 font-mono mt-1">ROS2 Bridge / Websocket Connected</span>
+        </div>
+
+        {/* 监测 2: 电量百分比 */}
+        <div className="bg-slate-800 border border-slate-700 rounded-xl p-3.5 flex flex-col justify-between shadow-md">
+          <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block">2. 电量百分比 (SoC)</span>
+          <div className="flex items-center gap-2 mt-1.5 font-mono">
+            <Battery className="w-4 h-4 text-amber-500 shrink-0" />
+            <span className="text-sm font-extrabold text-slate-100">{Math.round(telemetry.battery)}%</span>
+          </div>
+          <span className="text-[9px] text-slate-500 mt-1">
+            {telemetry.status === RobotStatus.STANDBY ? '🔌 待机充电中' : '🔋 放电巡航中'}
+          </span>
+        </div>
+
+        {/* 监测 3: 当前执行状态 */}
+        <div className="bg-slate-800 border border-slate-700 rounded-xl p-3.5 flex flex-col justify-between shadow-md">
+          <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block">3. 当前执行状态</span>
+          <div className="flex items-center gap-2 mt-1.5">
+            <span className={`w-2 h-2 rounded-full shrink-0 ${
+              telemetry.status === RobotStatus.MOVING ? 'bg-blue-400 animate-pulse' :
+              telemetry.status === RobotStatus.ACTION_PLAYING ? 'bg-indigo-400 animate-bounce' :
+              telemetry.status === RobotStatus.PAUSED ? 'bg-amber-400' :
+              telemetry.emergencyStop ? 'bg-rose-500' : 'bg-slate-400'
+            }`}></span>
+            <span className="text-sm font-extrabold text-slate-100">
+              {telemetry.status === RobotStatus.MOVING ? '巡航中' :
+               telemetry.status === RobotStatus.ACTION_PLAYING ? '讲解中' :
+               telemetry.status === RobotStatus.PAUSED ? '已暂停' :
+               telemetry.emergencyStop ? '急停锁定' :
+               telemetry.status === RobotStatus.STANDBY ? '待机充电' : '空闲就绪'}
+            </span>
+          </div>
+          <span className="text-[9px] text-slate-500 mt-1 line-clamp-1">
+            {telemetry.currentActionText || '就绪，待命状态'}
+          </span>
+        </div>
+      </div>
+
+      {/* ==================== 2. 双栏布局：左操作，右监测 ==================== */}
+      <div className="grid grid-cols-1 md:grid-cols-12 gap-5 flex-1">
+        
+        {/* 左侧操作控制面板 */}
+        <div className="md:col-span-5 bg-slate-800 border border-slate-700 rounded-xl p-4 flex flex-col gap-4 shadow-md">
+          <span className="text-slate-350 font-bold text-[10px] uppercase border-b border-slate-750 pb-2 flex items-center gap-1.5">
+            <Radio className="w-4 h-4 text-blue-400" />
+            主导览航线执行遥控器
+          </span>
+
+          {/* 任务下拉选择 */}
+          <div className="flex flex-col gap-1.5">
+            <label className="text-[10px] text-slate-400 font-bold">请选择待命导览巡航任务：</label>
+            <select
+              value={selectedTaskId}
+              onChange={(e) => onSelectTaskId(e.target.value)}
+              disabled={telemetry.status === RobotStatus.MOVING || telemetry.status === RobotStatus.ACTION_PLAYING}
+              className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-300 outline-none focus:border-blue-500 disabled:opacity-50 font-medium"
+            >
+              <option value="">-- 点击选择导览任务序列 --</option>
+              {tasks.map(t => (
+                <option key={t.id} value={t.id}>{t.name}</option>
+              ))}
+            </select>
+          </div>
+
+          {/* 动作播报状态背板 */}
+          <div className="bg-slate-900 border border-slate-750 p-3 rounded-lg text-center flex flex-col gap-1 shadow-inner">
+            <span className="text-[9px] text-slate-500 uppercase font-bold font-mono">Robot Voice / TTS Broadcaster</span>
+            <p className="text-xs text-emerald-400 font-semibold line-clamp-2 min-h-[36px] flex items-center justify-center">
+              📢 {telemetry.currentActionText || '传感器校准完毕，星蚁智能底盘静默守候中。'}
+            </p>
+          </div>
+
+          {/* 主控制逻辑：Pause/Resume Toggle 及独立急停 */}
+          <div className="flex flex-col gap-2.5 mt-auto">
+            <div className="grid grid-cols-2 gap-2">
+              {/* 1. 单个 Pause/Resume 切换大按键 */}
+              {telemetry.status === RobotStatus.MOVING || telemetry.status === RobotStatus.ACTION_PLAYING ? (
+                <button
+                  onClick={() => onTriggerAction('pause')}
+                  className="py-3 px-3 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer shadow shadow-amber-500/10"
+                >
+                  <Pause className="w-4 h-4 fill-slate-950" />
+                  ⏸️ 暂停导览
+                </button>
+              ) : telemetry.status === RobotStatus.PAUSED ? (
+                <button
+                  onClick={() => onTriggerAction('resume')}
+                  className="py-3 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer shadow shadow-emerald-500/10"
+                >
+                  <Play className="w-4 h-4 fill-white" />
+                  ▶️ 恢复巡航
+                </button>
+              ) : (
+                <button
+                  onClick={handleStartTaskClick}
+                  className="py-3 px-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer shadow shadow-blue-500/10 animate-pulse"
+                >
+                  <Play className="w-4 h-4 fill-white" />
+                  ▶️ 开始执行
+                </button>
+              )}
+
+              {/* 2. 结束复位 (Stop) 按键 */}
+              <button
+                onClick={() => onTriggerAction('stop')}
+                disabled={telemetry.status === RobotStatus.IDLE && !telemetry.activeTaskId}
+                className="py-3 px-3 bg-slate-700 hover:bg-slate-650 text-slate-200 disabled:opacity-50 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Square className="w-4 h-4" />
+                结束复位
+              </button>
+            </div>
+
+            {/* 3. 独立且显眼的物理级红色大急停锁死按钮 (E-STOP, 无二次确认) */}
+            <button
+              onClick={() => onTriggerAction('stop')}
+              className={`w-full py-3.5 text-xs font-black tracking-widest uppercase transition rounded-xl flex items-center justify-center gap-2 shadow-lg border cursor-pointer ${
+                telemetry.emergencyStop
+                  ? 'bg-blue-950 text-blue-400 border-blue-800'
+                  : 'bg-rose-700 hover:bg-rose-600 text-white border-rose-500 animate-[pulse_1.8s_infinite]'
+              }`}
+            >
+              <Power className="w-4 h-4" />
+              {telemetry.emergencyStop ? '恢复并释放底座锁死' : '🚨 EMERGENCY STOP (红色极速急停)'}
+            </button>
+          </div>
+        </div>
+
+        {/* 右侧监测：展位航段进度与硬核日志 */}
+        <div className="md:col-span-7 flex flex-col gap-4">
+          
+          {/* 进度跟踪 */}
+          <div className="bg-slate-800 border border-slate-700 rounded-xl p-4 flex flex-col gap-2.5 shadow-md">
+            <span className="text-slate-400 font-bold text-[10px] uppercase block">当前运行导览路线各展位进度进度条</span>
+            {activeTask ? (
+              <div className="flex flex-col gap-3 py-1">
+                <div className="text-xs text-slate-200 font-semibold flex justify-between">
+                  <span>活动航线: {activeTask.name}</span>
+                  <span className="font-mono text-blue-400 font-bold">
+                    状态: {telemetry.status === RobotStatus.MOVING ? '前往下一站' : '到达站位讲解'}
+                  </span>
+                </div>
+
+                {/* 展点进度指示 */}
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px] font-sans">
+                  {activeTask.poiSequence.map((poiId, idx) => {
+                    const poiObj = map.pois.find(p => p.id === poiId);
+                    const isCurrent = telemetry.activePoiIndex === idx;
+                    const isPassed = telemetry.activePoiIndex > idx;
+
+                    return (
+                      <div
+                        key={`${poiId}-${idx}`}
+                        className={`p-2.5 rounded-lg border flex flex-col gap-1 transition ${
+                          isCurrent
+                            ? 'bg-blue-950/40 border-blue-500/60 text-blue-300 font-bold shadow-inner'
+                            : isPassed
+                            ? 'bg-slate-900 border-slate-750 text-slate-500'
+                            : 'bg-slate-900 border-slate-750 text-slate-600'
+                        }`}
+                      >
+                        <div className="flex justify-between items-center text-[9px] font-mono font-bold">
+                          <span>站点 #{idx + 1}</span>
+                          {isPassed && <span className="text-blue-500">✓ 已达</span>}
+                          {isCurrent && <span className="text-blue-400 animate-pulse">▶ 讲解中</span>}
+                        </div>
+                        <span className="truncate font-semibold text-xs mt-1">{poiObj ? poiObj.name : poiId}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              <div className="py-8 text-center text-slate-500 text-xs font-semibold">
+                目前无导览航线在执行中。请先配置并启动导览！
+              </div>
+            )}
+          </div>
+
+          {/* ROS2 通信实时仿真日志 */}
+          <div className="bg-slate-900 border border-slate-700 rounded-xl p-3 flex flex-col gap-2 h-[180px] shadow-inner">
+            <div className="flex justify-between items-center border-b border-slate-800 pb-1.5">
+              <span className="text-[10px] font-bold text-slate-400 flex items-center gap-1.5 font-mono uppercase">
+                <Terminal className="w-3.5 h-3.5 text-blue-400" />
+                ROS2 Navigation & Hardware Node Feedback
+              </span>
+              <button
+                onClick={onClearLogs}
+                className="text-[9px] text-slate-500 hover:text-slate-300 font-bold border border-slate-700 px-2 py-0.5 rounded transition cursor-pointer"
+              >
+                清屏
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto font-mono text-[9px] leading-relaxed pr-1 flex flex-col gap-1">
+              {topicLogs.map((log) => {
+                let tagColor = 'text-blue-400';
+                if (log.topic.includes('scan') || log.topic.includes('obstacle')) tagColor = 'text-rose-400';
+                else if (log.topic.includes('cmd_vel')) tagColor = 'text-amber-400';
+                else if (log.topic.includes('status')) tagColor = 'text-emerald-400';
+
+                return (
+                  <div key={log.id} className="text-slate-300">
+                    <span className="text-slate-500 font-light">[{log.timestamp}]</span>{' '}
+                    <span className={`${tagColor} font-bold`}>{log.topic}</span>:{' '}
+                    <span className="text-slate-400 font-medium">{log.message}</span>
+                  </div>
+                );
+              })}
+              <div ref={terminalEndRef} />
+            </div>
+          </div>
+
+        </div>
+
+      </div>
     </div>
   );
 }

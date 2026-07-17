@@ -21,12 +21,10 @@ export const DEFAULT_MAPS: RobotMap[] = [
         y: 280,
         yaw: 0,
         isStandbyPoint: true,
-        speechBefore: '正在启动星蚁导览系统，初始化传感器定位中...',
-        actionBefore: '点亮环形LED绿灯',
-        speechDuring: '正在前往起始待机位',
+        actionType: 'audio',
+        audioFile: 'battery_recharge_notice.mp3',
         speechAfter: '定位初始化成功，电源已接入。机器人处于待命状态。',
-        actionAfter: '进入低功耗待机状态',
-        delayAfter: 2
+        delayAfter: 3
       },
       {
         id: 'poi-metaverse',
@@ -35,11 +33,9 @@ export const DEFAULT_MAPS: RobotMap[] = [
         y: 120,
         yaw: 45,
         isStandbyPoint: false,
-        speechBefore: '各位贵宾，请跟随我前往元宇宙沉浸式体验区。',
-        actionBefore: '微笑点头',
-        speechDuring: '前方转弯，请注意脚下安全。',
+        actionType: 'audio',
+        audioFile: 'welcome_tour.mp3',
         speechAfter: '我们已到达元宇宙区。这里展示了最新的超轻量XR头显，支持4K视网膜级显示及空间音频追踪，让虚拟世界触手可及。',
-        actionAfter: '摆头环视 & 双侧灯光闪烁',
         delayAfter: 8
       },
       {
@@ -49,11 +45,9 @@ export const DEFAULT_MAPS: RobotMap[] = [
         y: 150,
         yaw: -30,
         isStandbyPoint: false,
-        speechBefore: '接下来，我们将去往展厅最核心的技术地带：量子芯片展台。',
-        actionBefore: '指向右前方',
-        speechDuring: '正在穿过主展区，环境良好，速度设定为0.8米每秒。',
+        actionType: 'audio',
+        audioFile: 'quantum_chip_intro.mp3',
         speechAfter: '这里展示的是星蚁第三代100量子比特超导处理器。它能在特定算法下提供数万倍于传统超级计算机的浮点算力。',
-        actionAfter: '投射辅助光束',
         delayAfter: 6
       },
       {
@@ -63,11 +57,9 @@ export const DEFAULT_MAPS: RobotMap[] = [
         y: 420,
         yaw: 180,
         isStandbyPoint: false,
-        speechBefore: '走了这么久，我们去机器人咖啡吧歇歇脚，品尝一杯全自动调制的拿铁吧。',
-        actionBefore: '手臂做邀请手势',
-        speechDuring: '蚂蚁咖啡吧支持32种精选拉花，由双臂机器人协同调制，两分钟即可出杯。',
+        actionType: 'audio',
+        audioFile: 'cafe_bar_greeting.mp3',
         speechAfter: '智能咖啡吧到了。欢迎大家使用手机扫码，自主挑选喜爱的咖啡口味，稍事休息。',
-        actionAfter: '播放轻音乐',
         delayAfter: 10
       },
       {
@@ -77,11 +69,9 @@ export const DEFAULT_MAPS: RobotMap[] = [
         y: 450,
         yaw: 180,
         isStandbyPoint: false,
-        speechBefore: '最后一站，我们将共同探索未来智慧出行的最新成果。',
-        actionBefore: '前进灯带变更为蓝色',
-        speechDuring: '正在穿越未来走廊。',
+        actionType: 'audio',
+        audioFile: 'smart_chassis_demo.mp3',
         speechAfter: '这就是星蚁智能网联概念底盘，支持四轮轮毂电机独立转向，能在狭窄室内完成零公里的坦克掉头。',
-        actionAfter: '原地顺时针旋转90度演示',
         delayAfter: 7
       }
     ],
@@ -186,24 +176,19 @@ export const DEFAULT_TASKS: NavigationTask[] = [
     id: 'task-full-tour',
     name: 'A-全馆精品科普导览任务',
     poiSequence: ['poi-standby', 'poi-metaverse', 'poi-quantum', 'poi-cafe', 'poi-mobility', 'poi-standby'],
-    repeatCount: 1,
-    speechOnMove: '正在前往下一科普展位，请保持安全距离。',
-    actionOnMove: '闪烁巡航呼吸灯'
+    repeatCount: 1
   },
   {
     id: 'task-quick-greet',
     name: 'B-核心科研专线讲解',
     poiSequence: ['poi-standby', 'poi-metaverse', 'poi-quantum', 'poi-standby'],
-    repeatCount: 1,
-    speechOnMove: '正在穿过展厅中庭，请勿阻挡避障路线。',
-    actionOnMove: '播放科幻雷达音效'
+    repeatCount: 1
   },
   {
     id: 'task-cafe-delivery',
     name: 'C-咖啡吧快捷招揽任务',
     poiSequence: ['poi-standby', 'poi-cafe', 'poi-standby'],
-    repeatCount: 0, // 无限循环
-    speechOnMove: '蚂蚁拉花咖啡，温暖您的探索旅程！'
+    repeatCount: 0 // 无限循环
   }
 ];
 
@@ -221,3 +206,12 @@ export const DEFAULT_COMMANDS: ShortcutCommand[] = [
     taskIds: ['task-quick-greet']
   }
 ];
+
+export const PRESET_AUDIOS = [
+  { file: 'welcome_tour.mp3', label: '欢迎光临未来智能展厅讲解 (时长: 8s)' },
+  { file: 'quantum_chip_intro.mp3', label: '量子芯片超导处理器深度科普讲解 (时长: 6s)' },
+  { file: 'cafe_bar_greeting.mp3', label: '智能咖啡吧机器人调制招揽词 (时长: 10s)' },
+  { file: 'smart_chassis_demo.mp3', label: '智能网联概念底盘技术与掉头演示 (时长: 7s)' },
+  { file: 'battery_recharge_notice.mp3', label: '返回待机桩并开始充电广播 (时长: 3s)' }
+];
+
